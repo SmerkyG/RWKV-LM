@@ -5,6 +5,10 @@
 import logging
 logging.basicConfig(level=logging.INFO)
 
+from typing import List, Union, Optional, Dict
+from dataclasses import dataclass
+import inspect
+
 if __name__ == "__main__":
     from argparse import ArgumentParser, SUPPRESS
     from lightning import Trainer
