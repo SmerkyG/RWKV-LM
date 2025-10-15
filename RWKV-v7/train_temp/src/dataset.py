@@ -6,7 +6,7 @@ import json, math, random, os, sys
 import numpy as np
 import torch
 from torch.utils.data import Dataset
-from pytorch_lightning.utilities import rank_zero_info
+from lightning_utilities.core.rank_zero import rank_zero_info, rank_zero_only
 from .binidx import MMapIndexedDataset
 
 def is_prime(n):
@@ -34,7 +34,7 @@ class MyDataset(Dataset):
         self.data_size = len(self.data._bin_buffer) // self.data._index._dtype_size
         rank_zero_info(f"Data has {self.data_size} tokens.")
 
-        self.samples_per_epoch = args.epoch_steps * args.real_bsz
+        self.samples_per_epoch = args.epoch_global_steps * args.global_step_bsz
         assert self.samples_per_epoch == 40320
         rank_zero_info(f"########## train stage {args.train_stage} ##########")
         dataset_slot = self.data_size // args.ctx_len
@@ -44,13 +44,13 @@ class MyDataset(Dataset):
         assert args.magic_prime / dataset_slot > 0.9 and args.magic_prime / dataset_slot <= 1
 
     def __len__(self):
-        return self.args.epoch_steps * self.args.micro_bsz
+        return self.args.epoch_global_steps * self.args.accumulate_grad_batches * self.args.micro_bsz
 
     def __getitem__(self, idx):
         args = self.args
-        rank = self.global_rank
-        epoch = self.real_epoch
-        world_size = self.world_size
+        rank = args.trainer.global_rank
+        epoch = args.trainer.current_epoch
+        world_size = args.trainer.world_size
         # print(f"epoch {epoch} idx {idx} rank {rank}/{world_size}")
 
         ctx_len = args.ctx_len

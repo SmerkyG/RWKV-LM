@@ -6,10 +6,10 @@ import logging
 logging.basicConfig(level=logging.INFO)
 
 if __name__ == "__main__":
-    from argparse import ArgumentParser
-    from pytorch_lightning import Trainer
-    from pytorch_lightning.utilities import rank_zero_info, rank_zero_only
-    import pytorch_lightning as pl
+    from argparse import ArgumentParser, SUPPRESS
+    from lightning import Trainer
+    from lightning_utilities.core.rank_zero import rank_zero_info, rank_zero_only
+    import lightning as pl
 
     rank_zero_info("########## work in progress ##########")
 
@@ -25,8 +25,8 @@ if __name__ == "__main__":
     parser.add_argument("--vocab_size", default=0, type=int)  # vocab_size = 0 means auto (for char-level LM and .txt data)
 
     parser.add_argument("--ctx_len", default=1024, type=int)
-    parser.add_argument("--epoch_steps", default=1000, type=int)  # a mini "epoch" has [epoch_steps] steps
-    parser.add_argument("--epoch_count", default=500, type=int)  # train for this many "epochs". will continue afterwards with lr = lr_final
+    #parser.add_argument("--epoch_steps", default=1000, type=int)  # a mini "epoch" has [epoch_steps] steps
+    parser.add_argument("--epoch_count", default=500, type=int)  # DOES NOTHING IN THIS TRAINER - use to be train for this many "epochs". will continue afterwards with lr = lr_final
     parser.add_argument("--epoch_begin", default=0, type=int)  # if you load a model trained for x "epochs", set epoch_begin = x
     parser.add_argument("--epoch_save", default=5, type=int)  # save the model every [epoch_save] "epochs"
 
@@ -55,7 +55,46 @@ if __name__ == "__main__":
     parser.add_argument("--my_testing", default='x070', type=str)
     parser.add_argument("--my_exit_tokens", default=0, type=int)
 
-    parser = Trainer.add_argparse_args(parser)
+    parser.add_argument("--accelerator", type=str, default=SUPPRESS)
+    parser.add_argument("--strategy", type=str, default=SUPPRESS)
+    parser.add_argument("--devices", type=str, default=SUPPRESS)
+    parser.add_argument("--num_nodes", type=int, default=SUPPRESS)
+    parser.add_argument("--precision", type=str, default=SUPPRESS)
+    parser.add_argument("--logger", type=bool, default=False) # NOTE - we are setting this purposely here
+    #parser.add_argument("--callbacks: Optional[Union[List[Callback], Callback]] = None,
+    parser.add_argument("--fast_dev_run", type=bool, default=SUPPRESS) #: Union[int, bool] = False,
+    parser.add_argument("--max_epochs", type=int, default=-1) # NOTE - we are setting this purposely here
+    parser.add_argument("--min_epochs", type=int, default=SUPPRESS)
+    parser.add_argument("--max_steps", type=int, default=SUPPRESS)
+    parser.add_argument("--min_steps", type=int, default=SUPPRESS)
+    parser.add_argument("--max_time", type=str, default=SUPPRESS) #: Optional[Union[str, timedelta, Dict[str, int]]] = None,
+    parser.add_argument("--limit_train_batches", type=int, default=SUPPRESS) #: Optional[Union[int, float]] = None,
+    parser.add_argument("--limit_val_batches", type=int, default=SUPPRESS) #: Optional[Union[int, float]] = None,
+    parser.add_argument("--limit_test_batches", type=int, default=SUPPRESS) #: Optional[Union[int, float]] = None,
+    parser.add_argument("--limit_predict_batches", type=int, default=SUPPRESS)#, default=None) #: Optional[Union[int, float]] = None,
+    parser.add_argument("--overfit_batches", type=float, default=SUPPRESS)#, default=0.0) #: Union[int, float] = 0.0,
+    parser.add_argument("--val_check_interval", type=int, default=SUPPRESS)#, default=None) #: Optional[Union[int, float]] = None,
+    parser.add_argument("--check_val_every_n_epoch", type=int, default=int(1e20)) # NOTE - we are setting this purposely here
+    parser.add_argument("--num_sanity_val_steps", type=int, default=0) # NOTE - we are setting this purposely here
+    parser.add_argument("--log_every_n_steps", type=int, default=50) # NOTE - we are setting this purposely here so we can reference it later
+    parser.add_argument("--enable_checkpointing", type=bool, default=False) # NOTE - we are setting this purposely here
+    parser.add_argument("--enable_progress_bar", type=bool, default=SUPPRESS)
+    parser.add_argument("--enable_model_summary", type=bool, default=SUPPRESS)
+    parser.add_argument("--accumulate_grad_batches", type=int, default=1) # NOTE - we are setting this purposely here so we can reference it later
+    parser.add_argument("--gradient_clip_val", type=float, default=SUPPRESS)#: Optional[Union[int, float]] = None,
+    parser.add_argument("--gradient_clip_algorithm", type=str, default=SUPPRESS)
+    parser.add_argument("--deterministic", type=bool, default=SUPPRESS)#: Optional[Union[bool, _LITERAL_WARN]] = None,
+    parser.add_argument("--benchmark", type=bool, default=SUPPRESS)
+    parser.add_argument("--inference_mode", type=bool, default=SUPPRESS)
+    parser.add_argument("--use_distributed_sampler", type=bool, default=False) # NOTE - we are setting this purposely here because our dataset class deals with multi-rank
+    parser.add_argument("--profiler", type=str, default=SUPPRESS)#: Optional[Union[Profiler, str]] = None,
+    parser.add_argument("--detect_anomaly", type=bool, default=SUPPRESS)
+    parser.add_argument("--barebones", type=bool, default=SUPPRESS)
+    #parser.add_argument("--plugins: Optional[Union[PLUGIN_INPUT, List[PLUGIN_INPUT]]] = None,
+    parser.add_argument("--sync_batchnorm", type=bool, default=SUPPRESS)
+    parser.add_argument("--reload_dataloaders_every_n_epochs", type=int, default=SUPPRESS)
+    parser.add_argument("--default_root_dir", type=str, default=SUPPRESS)#: Optional[_PATH] = None,
+
     args = parser.parse_args()
 
     ########################################################################################################
@@ -66,7 +105,7 @@ if __name__ == "__main__":
     from torch.utils.data import DataLoader
     if "deepspeed" in args.strategy:
         import deepspeed
-    from pytorch_lightning import seed_everything
+    from lightning import seed_everything
 
     if args.random_seed >= 0:
         print(f"########## WARNING: GLOBAL SEED {args.random_seed} THIS WILL AFFECT MULTIGPU SAMPLING ##########\n" * 3)
@@ -78,16 +117,10 @@ if __name__ == "__main__":
     # os.environ["WDS_SHOW_SEED"] = "1"
 
     args.my_timestamp = datetime.datetime.today().strftime("%Y-%m-%d-%H-%M-%S")
-    args.enable_checkpointing = False
     args.replace_sampler_ddp = False
-    args.logger = False
-    args.gradient_clip_val = args.grad_clip
-    args.num_sanity_val_steps = 0
-    args.check_val_every_n_epoch = int(1e20)
-    args.log_every_n_steps = int(1e20)
-    args.max_epochs = -1  # continue forever
+    args.gradient_clip_val = args.grad_clip # FIXME - this is not a great way to copy over to lightning's arg
     args.betas = (args.beta1, args.beta2)
-    args.real_bsz = int(args.num_nodes) * int(args.devices) * args.micro_bsz
+    args.global_step_bsz = int(args.num_nodes) * int(args.devices) * args.micro_bsz * args.accumulate_grad_batches
     os.environ["RWKV_MY_TESTING"] = args.my_testing
     os.environ["RWKV_CTXLEN"] = str(args.ctx_len)
     os.environ["RWKV_HEAD_SIZE"] = str(args.head_size)
@@ -101,8 +134,8 @@ if __name__ == "__main__":
         os.makedirs(args.proj_dir)
 
     args.epoch_count = args.magic_prime // 40320
-    args.epoch_steps = 40320 // args.real_bsz
-    assert args.epoch_steps * args.real_bsz == 40320
+    args.epoch_global_steps = 40320 // args.global_step_bsz
+    assert args.epoch_global_steps * args.global_step_bsz == 40320
 
     if args.train_stage >= 2:  # find latest saved model
         list_p = []
@@ -127,7 +160,7 @@ if __name__ == "__main__":
                 args.warmup_steps = 10
         args.epoch_begin = max_p + 1
 
-    samples_per_epoch = args.epoch_steps * args.real_bsz
+    samples_per_epoch = args.epoch_global_steps * args.global_step_bsz
     tokens_per_epoch = samples_per_epoch * args.ctx_len
     try:
         deepspeed_version = deepspeed.__version__
@@ -138,13 +171,13 @@ if __name__ == "__main__":
         f"""
 ############################################################################
 #
-# RWKV-7 {args.precision.upper()} on {args.num_nodes}x{args.devices} {args.accelerator.upper()}, bsz {args.num_nodes}x{args.devices}x{args.micro_bsz}={args.real_bsz}, {args.strategy} {'with grad_cp' if args.grad_cp > 0 else ''}
+# RWKV-7 {args.precision.upper()} on {args.num_nodes}x{args.devices} {args.accelerator.upper()}, bsz {args.num_nodes}x{args.devices}x{args.micro_bsz}={args.global_step_bsz}, {args.strategy} {'with grad_cp' if args.grad_cp > 0 else ''}
 #
 # Data = {args.data_file} ({args.data_type}), ProjDir = {args.proj_dir}
 #
 # Epoch = {args.epoch_begin} to {args.epoch_begin + args.epoch_count - 1} (will continue afterwards), save every {args.epoch_save} epoch
 #
-# Each "epoch" = {args.epoch_steps} steps, {samples_per_epoch} samples, {tokens_per_epoch} tokens
+# Each "epoch" = {args.epoch_global_steps} global steps, {samples_per_epoch} samples, {tokens_per_epoch} tokens
 #
 # Model = {args.n_layer} n_layer, {args.n_embd} n_embd, {args.ctx_len} ctx_len
 #
@@ -152,7 +185,7 @@ if __name__ == "__main__":
 #
 # Found torch {torch.__version__}, recommend latest torch
 # Found deepspeed {deepspeed_version}, recommend latest deepspeed
-# Found pytorch_lightning {pl.__version__}, recommend 1.9.5
+# Found lightning {pl.__version__}, recommend 2+
 #
 ############################################################################
 """
@@ -197,11 +230,23 @@ if __name__ == "__main__":
     from src.trainer import train_callback, generate_init_weight
     from src.dataset import MyDataset
 
+    if pl.__version__[0] >= "2":
+        trainer_param_names = inspect.signature(Trainer).parameters.keys()
+        trainer_args = {key:getattr(args, key) for key in trainer_param_names if key in args}
+        trainer = Trainer(callbacks=[train_callback(args)], **trainer_args)
+    else:
+        trainer = Trainer.from_argparse_args(
+            args,
+            callbacks=[train_callback(args)],
+        )
+
+    args.trainer = trainer
     train_data = MyDataset(args)
     args.vocab_size = train_data.vocab_size
 
     from src.model import RWKV
-    model = RWKV(args)
+    with trainer.init_module(empty_init=True):
+        model = RWKV(args)
 
     if len(args.load_model) == 0 or args.train_stage == 1:  # shall we build the initial weights?
         init_weight_name = f"{args.proj_dir}/rwkv-init.pth"
@@ -234,11 +279,6 @@ if __name__ == "__main__":
             if k not in load_keys:
                 load_dict[k] = model.state_dict()[k]
     model.load_state_dict(load_dict)
-
-    trainer = Trainer.from_argparse_args(
-        args,
-        callbacks=[train_callback(args)],
-    )
 
     if trainer.global_rank == 0:
         for n in model.state_dict():

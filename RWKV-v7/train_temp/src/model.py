@@ -6,9 +6,9 @@ import os, math, gc, importlib
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
-import pytorch_lightning as pl
-from pytorch_lightning.utilities import rank_zero_info, rank_zero_only
-from pytorch_lightning.strategies import DeepSpeedStrategy
+import lightning as pl
+from lightning_utilities.core.rank_zero import rank_zero_info, rank_zero_only
+from lightning.pytorch.strategies.deepspeed import DeepSpeedStrategy
 if importlib.util.find_spec('deepspeed'):
     import deepspeed
     from deepspeed.ops.adam import DeepSpeedCPUAdam, FusedAdam
@@ -40,7 +40,13 @@ HEAD_SIZE = int(os.environ["RWKV_HEAD_SIZE"])
 if 'x070' in os.environ["RWKV_MY_TESTING"]:
     CHUNK_LEN = 16
 
-    flags = ['-res-usage', f'-D_C_={HEAD_SIZE}', f"-D_CHUNK_LEN_={CHUNK_LEN}", "--use_fast_math", "-O3", "-Xptxas -O3", "--extra-device-vectorization"]
+    flags = [f'-D_C_={HEAD_SIZE}', f"-D_CHUNK_LEN_={CHUNK_LEN}", "-O3"]
+    if torch.cuda.is_available():
+        if torch.version.hip:
+            flags += ["--save-temps", '-ffast-math', '-DAMD']
+        else:
+            flags += ["-res-usage", "--use_fast_math", "-Xptxas -O3", "--extra-device-vectorization"]
+
     load(name="wind_backstepping", sources=[f'cuda/wkv7_cuda.cu', 'cuda/wkv7_op.cpp'], is_python_module=False, verbose=True, extra_cuda_cflags=flags)
 
     class WindBackstepping(torch.autograd.Function):
@@ -362,12 +368,11 @@ class RWKV(pl.LightningModule):
         idx, targets = batch
         logits = self(idx)
         loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
-        return L2Wrap.apply(loss, logits)
-
-    def training_step_end(self, batch_parts):
-        all = self.all_gather(batch_parts)
+        loss = L2Wrap.apply(loss, logits)
+        loss_all = self.all_gather(loss.detach())
         if self.trainer.is_global_zero:
-            self.trainer.my_loss_all = all
+            self.trainer.my_loss_all = loss_all
+        return loss
 
     def generate_init_weight(self):
         print(
