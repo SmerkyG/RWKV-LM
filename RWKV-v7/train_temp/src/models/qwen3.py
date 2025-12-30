@@ -3,6 +3,29 @@ import torch
 import torch.nn as nn
 from torch.nn import functional as F
 
+from torch.nn.attention.flex_attention import create_block_mask, flex_attention, create_mask, BlockMask, _convert_mask_to_block_mask, _create_sparse_block_from_block_mask
+
+compiled_flex_attention = None
+def get_flex_attention():
+    global compiled_flex_attention
+    if compiled_flex_attention == None:
+        compiled_flex_attention = torch.compile(flex_attention)
+    return compiled_flex_attention
+
+swa_window_length = 256
+block_mask = None
+
+def causal_mask_mod(b,h,q_idx,kv_idx):
+    return kv_idx <= q_idx
+
+def swa_mask_mod(b,h,q_idx,kv_idx):
+    return (kv_idx > q_idx - swa_window_length) & (kv_idx <= q_idx)
+
+def create_score_mod_for_mask_mod(mask_mod):
+    def score_mod(score,b,h,q_idx,kv_idx):
+        return torch.where(mask_mod(b,h,q_idx,kv_idx), score, float('-inf'))
+    return score_mod
+
 def __nop(ob):
     return ob
 
@@ -169,8 +192,19 @@ class Attention(MyModule):
         cos, sin = position_embeddings
         q, k = apply_rotary_pos_emb(q, k, cos, sin)
 
-        x = F.scaled_dot_product_attention(q, k, v, is_causal=True)
-        x = x.transpose(1,2).reshape(B,T,C)
+        global block_mask
+        if block_mask is None:
+            if self.args.sliding_window > 0:
+                swa_window_length = self.args.sliding_window
+                block_mask = create_block_mask(mask_mod=swa_mask_mod, B=None, H=None, Q_LEN=T, KV_LEN=T, device=q.device)
+            else:
+                block_mask = create_block_mask(mask_mod=causal_mask_mod, B=None, H=None, Q_LEN=T, KV_LEN=T, device=q.device)
+
+        x = get_flex_attention()(query=q, key=k, value=v, block_mask=block_mask, enable_gqa=False).transpose(1, 2)
+
+        #x = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        #x = x.transpose(1,2)
+        x = x.reshape(B,T,C)
 
         # x = torch.sigmoid(x * g) # FIXME - maybe try gated attention
 
@@ -324,7 +358,7 @@ class Model_qwen3(nn.Module):
         position_ids = torch.arange(T, device=x.device).view(1, T)
         position_embeddings = self.rotary_emb(x, position_ids)
 
-        tread_training = self.training #and current_epoch < 6
+        tread_training = False #self.training #and current_epoch < 6
 
         v_first = torch.empty_like(x)
         x2 = None

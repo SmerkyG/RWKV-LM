@@ -252,6 +252,7 @@ if __name__ == "__main__":
 
     parser.add_argument("--max_position_embeddings", default=0, type=int)
     parser.add_argument("--rope_base", default=10_000.0, type=float)
+    parser.add_argument("--sliding_window", default=0, type=int)
     parser.add_argument("--tread_start_layer", default=99999, type=int)
     parser.add_argument("--tread_end_layer", default=-1, type=int)
     parser.add_argument("--tread_routed_ratio", default=0.5, type=float)
